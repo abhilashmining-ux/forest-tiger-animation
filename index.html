@@ -1,10 +1,192 @@
-let mimeType = "";
-if (MediaRecorder.isTypeSupported("video/mp4")) {
-  mimeType = "video/mp4";
-} else if (MediaRecorder.isTypeSupported("video/webm;codecs=vp8,opus")) {
-  mimeType = "video/webm;codecs=vp8,opus";
-} else if (MediaRecorder.isTypeSupported("video/webm;codecs=vp8")) {
-  mimeType = "video/webm;codecs=vp8";
-} else {
-  mimeType = "video/webm";
-}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Forest Dinner Animation - Tiger Scene</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #070d14;
+      color: #fff;
+      font-family: system-ui, -apple-system, sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      padding: 12px;
+    }
+    h1 {
+      font-size: 1.1rem;
+      margin-bottom: 10px;
+      color: #ffb74d;
+      text-align: center;
+    }
+    canvas, video {
+      width: 100%;
+      max-width: 800px;
+      aspect-ratio: 16 / 9;
+      border-radius: 12px;
+      border: 2px solid #2b3a4a;
+      background: #0b1622;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.7);
+    }
+    video {
+      display: none;
+      margin-top: 14px;
+    }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-top: 14px;
+      justify-content: center;
+    }
+    button {
+      background: #ff9800;
+      color: #111;
+      border: none;
+      padding: 10px 16px;
+      border-radius: 8px;
+      font-weight: 700;
+      font-size: 0.9rem;
+      cursor: pointer;
+    }
+    button.secondary {
+      background: #26384d;
+      color: #fff;
+      border: 1px solid #415a77;
+    }
+    button:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+    #status {
+      margin-top: 10px;
+      font-size: 0.85rem;
+      color: #90caf9;
+      text-align: center;
+      max-width: 800px;
+      word-break: break-word;
+    }
+    #downloadLink {
+      display: none;
+      margin-top: 10px;
+      color: #ffb74d;
+      font-weight: 700;
+      font-size: 0.95rem;
+      text-decoration: underline;
+    }
+  </style>
+</head>
+<body>
+  <h1>Forest Dinner: "Sudershan, see! There is a tiger!"</h1>
+  <canvas id="scene" width="960" height="540"></canvas>
+
+  <div class="controls">
+    <button id="playBtn">Play / Replay</button>
+    <button id="voiceBtn" class="secondary">Voice: ON</button>
+    <button id="recordBtn" class="secondary">Record Voice & Video</button>
+  </div>
+  <div id="status">Tap "Play / Replay" to preview, or "Record Voice & Video" to record your own voice.</div>
+  <a id="downloadLink" href="#">Download Recorded Video</a>
+
+  <video id="preview" controls playsinline muted="false"></video>
+
+  <script>
+    const canvas = document.getElementById("scene");
+    const ctx = canvas.getContext("2d");
+    const playBtn = document.getElementById("playBtn");
+    const voiceBtn = document.getElementById("voiceBtn");
+    const recordBtn = document.getElementById("recordBtn");
+    const statusEl = document.getElementById("status");
+    const downloadLink = document.getElementById("downloadLink");
+    const preview = document.getElementById("preview");
+
+    let startTime = performance.now();
+    let voiceEnabled = true;
+    let spokenFlag1 = false;
+    let spokenFlag2 = false;
+    let mediaRecorder = null;
+    let recordedChunks = [];
+
+    function pickSupportedMimeType() {
+      const candidates = [
+        "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
+        "video/mp4",
+        "video/webm;codecs=vp8,opus",
+        "video/webm;codecs=vp8",
+        "video/webm"
+      ];
+      for (const type of candidates) {
+        if (window.MediaRecorder && MediaRecorder.isTypeSupported(type)) {
+          return type;
+        }
+      }
+      return "";
+    }
+
+    function speak(text, pitch = 1, rate = 1) {
+      if (!voiceEnabled || !("speechSynthesis" in window)) return;
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = "en-IN";
+      u.pitch = pitch;
+      u.rate = rate;
+      window.speechSynthesis.speak(u);
+    }
+
+    function resetAnimation() {
+      startTime = performance.now();
+      spokenFlag1 = false;
+      spokenFlag2 = false;
+      if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+      statusEl.textContent = "Playing animation...";
+    }
+
+    playBtn.addEventListener("click", resetAnimation);
+
+    voiceBtn.addEventListener("click", () => {
+      voiceEnabled = !voiceEnabled;
+      voiceBtn.textContent = voiceEnabled ? "Voice: ON" : "Voice: OFF";
+      if (!voiceEnabled && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
+    });
+
+    preview.addEventListener("error", () => {
+      const err = preview.error;
+      statusEl.textContent = "Player error (" + (err ? err.code : "unknown") + "). Use the Download link below and open it in VLC or Chrome.";
+    });
+
+    recordBtn.addEventListener("click", async () => {
+      if (!canvas.captureStream || !window.MediaRecorder) {
+        statusEl.textContent = "Video recording is not supported in this browser.";
+        return;
+      }
+
+      let audioStream = null;
+      try {
+        audioStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      } catch (err) {
+        statusEl.textContent = "Mic permission denied — recording video without audio.";
+      }
+
+      resetAnimation();
+      recordedChunks = [];
+      downloadLink.style.display = "none";
+
+      const videoStream = canvas.captureStream(30);
+      const combinedTracks = [
+        ...videoStream.getVideoTracks(),
+        ...(audioStream ? audioStream.getAudioTracks() : [])
+      ];
+      const combinedStream = new MediaStream(combinedTracks);
+
+      const chosenMime = pickSupportedMimeType();
+      try {
+        mediaRecorder = chosenMime
+          ? new MediaRecorder(combinedStream, { mimeType: chosenMime })
+          : new MediaRecorder(combinedStream);
+      } catch (e) {
+        mediaRecorder = new MediaRecorder(combined
